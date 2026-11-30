@@ -293,6 +293,11 @@ final class TailingConnection: @unchecked Sendable {
             case 0x103e0 where isZeeho:
                 // 0x103e1 是收件确认。序列号校验结果使用独立命令。
                 log(CWL("极核收到序列号校验请求，等待仪表继续媒体协商"))
+            case 0x10490 where isZeeho:
+                // 车机把焦点切回前台：等同按下 CarPlay 主页（ZYNPG_JH 实车码表）。
+                log("[诊断] 极核切回前台通知 0x10490")
+                onInput(.switchFront)
+                payload = Data()
             case 0x10350 where isZeeho:
                 // 车把/仪表实体按键：{"code": EC_BTN_*, "type": EC_BTN_TYPE_*}。
                 guard let button = ZeehoInputParsing.parseButton(request.payload) else {
@@ -542,6 +547,14 @@ final class TailingConnection: @unchecked Sendable {
             case 0x60:
                 response = 0x61; payload = try TailingProtocol.json(["supportFunction": 0])
             case 0x20:
+                // 媒体控制通道的屏幕事件：eventType==4 是系统键（主页/返回），其余是屏触摸。
+                if let event = ZeehoInputParsing.parseScreenEvent(request.payload),
+                   event.eventType == 4 {
+                    log("[诊断] 极核系统键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: event.keyValue))
+                        + "（\(event.keyValue)）")
+                    onInput(.systemKey(keyValue: event.keyValue))
+                    continue
+                }
                 // 仪表屏触摸/反控事件：解析成槽位与坐标后转发给 CarPlay。
                 if let touch = ZeehoInputParsing.parseTouch(request.payload) {
                     log("极核反控触摸 x=\(touch.x) y=\(touch.y) slot=\(touch.slot) down=\(touch.down)")

@@ -9,6 +9,11 @@ import Foundation
 enum ZeehoInputEvent {
     case button(code: Int, type: Int)
     case touch(x: Int, y: Int, slot: Int, down: Bool)
+    /// 媒体控制通道 `0x20` 的系统键事件（`eventType == 4`），载荷低 16 位是事件类型、
+    /// 第 8–9 字节是小端 `keyValue`（ZYNPG_JH 实车抓包：0x0412 = 主页，0x0414 = 返回）。
+    case systemKey(keyValue: Int)
+    /// 控制通道 `0x10490`：车机把焦点切回前台，等同 CarPlay 主页。
+    case switchFront
 }
 
 /// ECSDK `ECBtnCode` 常量，与极核车机固件一致。
@@ -88,6 +93,15 @@ enum ZeehoInputParsing {
         return nil
     }
 
+    /// 媒体控制通道 `0x20` 的屏幕事件头：`eventType` 在偏移 0（小端 16 位），
+    /// `keyValue` 在偏移 8（小端 16 位）。`eventType == 4` 表示系统键而非触摸。
+    static func parseScreenEvent(_ payload: Data) -> (eventType: Int, keyValue: Int)? {
+        guard payload.count >= 10 else { return nil }
+        let type = Int(Int16(bitPattern: payload.uint16LE(0)))
+        let key = Int(Int16(bitPattern: payload.uint16LE(8)))
+        return (type, key)
+    }
+
     /// 诊断用：把载荷渲染成 JSON 文本（失败时退化为十六进制），限长以便读日志。
     static func describe(_ payload: Data, limit: Int = 400) -> String {
         if let text = String(data: payload, encoding: .utf8) {
@@ -103,6 +117,15 @@ enum ZeehoInputParsing {
 /// 极核按键码 → CarPlay HID 动作。
 /// 音量键（0x1050/0x1051）在 CarPlay HID 里没有独立通道，保持不映射。
 enum ZeehoButtonMapping {
+    /// `0x20` 系统键的 `keyValue` 映射（ZYNPG_JH 实车码表）。
+    static func control(forSystemKey keyValue: Int) -> CarPlayControl? {
+        switch keyValue {
+        case 0x0412: return .home
+        case 0x0414: return .back
+        default: return nil
+        }
+    }
+
     static func control(for code: Int) -> CarPlayControl? {
         switch code {
         // ZYNPG_JH 在真机 6.2 吋上抓到的把件码：上=0x1050、下=0x1051、SET=0x1070、

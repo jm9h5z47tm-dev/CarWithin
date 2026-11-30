@@ -354,6 +354,7 @@ final class NativeReceiver {
 
     private var zeehoTouchPoints: [Int: TouchPoint] = [:]
     private var zeehoLastButton: [Int: TimeInterval] = [:]
+    private var zeehoLastSystemKey: [Int: TimeInterval] = [:]
 
     /// 极核投屏期间上报的输入（6.2 旧栈与共用 PXC 栈共用此入口）。
     func handleZeehoInput(_ event: ZeehoInputEvent) {
@@ -362,6 +363,8 @@ final class NativeReceiver {
             switch event {
             case let .button(code, type): self.handleZeehoButton(code: code, type: type)
             case let .touch(x, y, slot, down): self.handleZeehoTouch(x: x, y: y, slot: slot, down: down)
+            case let .systemKey(keyValue): self.handleZeehoSystemKey(keyValue: keyValue)
+            case .switchFront: self.handleZeehoSystemKey(keyValue: 0x0412)
             }
         }
     }
@@ -385,6 +388,20 @@ final class NativeReceiver {
             log("极核按键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: code)) + " type=" + String(type) + " 暂无 CarPlay 映射")
             return
         }
+        press(control)
+    }
+
+    /// 车机系统键（媒体控制通道 0x20 / 切前台 0x10490）。
+    private func handleZeehoSystemKey(keyValue: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = zeehoLastSystemKey[keyValue], now - last < 0.25 { return }
+        zeehoLastSystemKey[keyValue] = now
+        let hex = "0x" + String(format: "%04X", UInt16(truncatingIfNeeded: keyValue))
+        guard let control = ZeehoButtonMapping.control(forSystemKey: keyValue) else {
+            log("极核系统键 \(hex)（\(keyValue)）暂无 CarPlay 映射")
+            return
+        }
+        log("极核系统键 \(hex)（\(keyValue)）→ \(control.title)")
         press(control)
     }
 
