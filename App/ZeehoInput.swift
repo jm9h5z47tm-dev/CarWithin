@@ -46,6 +46,10 @@ enum ZeehoButtonCode {
     static let telephonyMute = 0x1302
     static let systemHome = 0x2010
     static let systemBack = 0x2012
+    // 实车把件（ZYNPG_JH 抓包）
+    static let keyReturn = 0x0414
+    static let knobUp = 0x1050
+    static let knobDown = 0x1051
 
     /// `EC_BTN_TYPE_*`：0 = 抬起，其余为按下/重复。
     static let typeUp = 0
@@ -101,7 +105,18 @@ enum ZeehoInputParsing {
 enum ZeehoButtonMapping {
     static func control(for code: Int) -> CarPlayControl? {
         switch code {
-        case ZeehoButtonCode.navigation, ZeehoButtonCode.mode, ZeehoButtonCode.appFront,
+        // ZYNPG_JH 在真机 6.2 吋上抓到的把件码：上=0x1050、下=0x1051、SET=0x1070、
+        // 返回=0x0414（另有 0x1030 为 * 键）。早期 0x1070 被当成「模式/主页」，
+        // 在四键把件上其实是 SET，按一下会直接跳回首页、在导航中很危险。
+        case ZeehoButtonCode.keyReturn:
+            return .back
+        case ZeehoButtonCode.knobUp:
+            return .knobPrevious
+        case ZeehoButtonCode.knobDown:
+            return .knobNext
+        case ZeehoButtonCode.mode:
+            return .select
+        case ZeehoButtonCode.navigation, ZeehoButtonCode.appFront,
              ZeehoButtonCode.parallelWorldHome, ZeehoButtonCode.systemHome:
             return .home
         case ZeehoButtonCode.appBack, ZeehoButtonCode.parallelWorldBack, ZeehoButtonCode.systemBack:

@@ -370,16 +370,19 @@ final class NativeReceiver {
         // 只处理按下/重复事件，EC_BTN_TYPE_UP 忽略。
         guard type != ZeehoButtonCode.typeUp else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        // 长按会连续上报同一个码，250 ms 内合并成一次，避免导航被反复顶回。
-        if let last = zeehoLastButton[code], now - last < 0.25 { return }
+        // 长按会连续上报同一个码；方向键保留较快连发（150 ms），其余键 250 ms 合并，
+        // 避免导航被反复顶回。
+        let repeatWindow: TimeInterval = (code == ZeehoButtonCode.knobUp || code == ZeehoButtonCode.knobDown) ? 0.15 : 0.25
+        if let last = zeehoLastButton[code], now - last < repeatWindow { return }
         zeehoLastButton[code] = now
+        log("极核按键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: code)) + " type=" + String(type))
         if code == ZeehoButtonCode.telephonyHangup {
             guard let media = activeMedia else { return }
             media.pressHID(CarPlayInfo.HID.telephony, Data([CarPlayInfo.TelephonyKey.drop.rawValue]), release: Data([0]))
             return
         }
         guard let control = ZeehoButtonMapping.control(for: code) else {
-            log("极核按键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: code)) + " 暂无 CarPlay 映射")
+            log("极核按键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: code)) + " type=" + String(type) + " 暂无 CarPlay 映射")
             return
         }
         press(control)
