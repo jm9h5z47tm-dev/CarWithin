@@ -10,7 +10,7 @@ final class ZeehoBLESniffer: NSObject {
     private var central: CBCentralManager?
     private var logHandler: ((String) -> Void)?
     private var active = false
-    private var candidates: [UUID: (peripheral: CBPeripheral, name: String?, rssi: Int, connectable: Bool)] = [:]
+    private var candidates: [UUID: (peripheral: CBPeripheral, name: String?, rssi: Int, connectable: Bool, zeeho: Bool)] = [:]
     private var connected: [UUID: CBPeripheral] = [:]
     private var lastPayload: [String: Data] = [:]
     private var repeatCount: [String: Int] = [:]
@@ -64,8 +64,12 @@ final class ZeehoBLESniffer: NSObject {
     private func connectStrongest() {
         guard let central else { return }
         central.stopScan()
-        let sorted = candidates.values.sorted { $0.rssi > $1.rssi }
-        let targets = sorted.prefix(6).filter { $0.connectable && $0.rssi > -95 }
+        // 疑似极核车身的广播（含 ZEEHO BLE 服务 UUID 家族）优先连接，其后再按信号强度。
+        let sorted = candidates.values.sorted {
+            if $0.zeeho != $1.zeeho { return $0.zeeho }
+            return $0.rssi > $1.rssi
+        }
+        let targets = sorted.prefix(6).filter { $0.connectable && ($0.zeeho || $0.rssi > -95) }
         emit("3 秒窗口结束，共 \(candidates.count) 台设备；连接最强 \(targets.count) 台做特征值探测，并继续扫描 40 秒")
         for item in targets {
             guard connected[item.peripheral.identifier] == nil else { continue }
@@ -73,6 +77,20 @@ final class ZeehoBLESniffer: NSObject {
             item.peripheral.delegate = self
             central.connect(item.peripheral, options: nil)
         }
+    }
+
+    /// 极核 App（反编译 `zeehowebnext`）使用的车身 BLE 服务 UUID 家族：
+    /// 服务 `0000B354-D6D8-C7EC-BDF0-EAB1BFC6BCBC`，特征 `B356/B357`，另有 `B555`。
+    /// 广播里只要出现同一后缀的 128 位 UUID，就判定为疑似极核车身。
+    static let zeehoUUIDSuffix = "D6D8-C7EC-BDF0-EAB1BFC6BCBC"
+
+    static func isZeehoService(_ value: String) -> Bool {
+        value.uppercased().hasSuffix(zeehoUUIDSuffix)
+    }
+
+    static func hasZeehoService(_ data: [String: Any]) -> Bool {
+        guard let services = data[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] else { return false }
+        return services.contains { isZeehoService($0.uuidString) }
     }
 
     private static func hex(_ data: Data, limit: Int = 48) -> String {
@@ -115,10 +133,15 @@ extension ZeehoBLESniffer: CBCentralManagerDelegate {
         let summary = Self.summarise(advertisementData)
         let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
         let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? true
+        let zeehoLike = Self.hasZeehoService(advertisementData)
         let isNew = candidates[identifier] == nil
-        candidates[identifier] = (peripheral, name, RSSI.intValue, connectable)
+        candidates[identifier] = (peripheral, name, RSSI.intValue, connectable, zeehoLike)
         guard isNew else { return }
         let upper = (name ?? "").uppercased()
+        if zeehoLike {
+            emit("★ 疑似极核车身 BLE：\(name ?? "(无名)") rssi=\(RSSI.intValue) \(summary)")
+            return
+        }
         let interesting = RSSI.intValue > -85
             || upper.contains("ZEE") || upper.contains("AE6") || upper.contains("CFDL")
             || upper.contains("E6") || upper.contains("VIN") || upper.contains("CFMOTO")
@@ -153,7 +176,8 @@ extension ZeehoBLESniffer: CBPeripheralDelegate {
             return
         }
         for service in peripheral.services ?? [] {
-            emit("服务 \(service.uuid.uuidString)")
+            let mark = Self.isZeehoService(service.uuid.uuidString) ? "★ 极核服务 " : "服务 "
+            emit(mark + service.uuid.uuidString)
             peripheral.discoverCharacteristics(nil, for: service)
         }
     }
