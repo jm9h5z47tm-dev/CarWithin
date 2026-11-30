@@ -275,6 +275,10 @@ final class TailingConnection: @unchecked Sendable {
                 return try socket.readExactly(count, waitForFirstByte: readingHeader)
             }
             var payload = Data()
+            if isZeeho {
+                let dump = request.payload.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
+                log("[侦测] 控制帧 0x" + String(format: "%08X", request.command) + " \(request.payload.count)B " + dump)
+            }
             switch request.command {
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:
                 break
@@ -486,6 +490,10 @@ final class TailingConnection: @unchecked Sendable {
             }
             var payload = Data()
             let response: UInt16
+            if isZeeho && request.command != 0x10 && request.command != 0x70 && request.command != 0x71 {
+                let dump = request.payload.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
+                log("[侦测] 辅助帧 0x" + String(format: "%08X", request.command) + " \(request.payload.count)B " + dump)
+            }
             switch request.command {
             case 0x10:
                 guard request.payload.count >= 32 else {
