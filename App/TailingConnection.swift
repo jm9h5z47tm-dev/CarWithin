@@ -340,6 +340,7 @@ final class TailingConnection: @unchecked Sendable {
                 if !reportedUnsupported {
                     reportedUnsupported = true
                     log(CWL("仪表报告不支持某项控制消息，继续核对必要媒体协商"))
+                    log("[诊断] 不支持的消息 \(request.payload.count) 字节: \(ZeehoInputParsing.describe(request.payload, limit: 200))")
                 }
                 continue
             case 0x20021, 0x20031, 0x204c1, 0x20491, 0x20051, 0x20591, 0x205a1, 0x70000001:
@@ -358,7 +359,12 @@ final class TailingConnection: @unchecked Sendable {
                 }
                 // 车上按键可能从这条通道下来。先记录原始帧，不认识的命令只记日志、不中断会话，
                 // 方便确认真实字段格式（诊断用，不改变既有行为）。
-                logInput(String(format: "会话控制 0x%08x", request.command), request.payload)
+                if isZeeho {
+                    log("[诊断] 会话控制 0x" + String(format: "%08x", request.command)
+                        + " \(request.payload.count) 字节: \(ZeehoInputParsing.describe(request.payload))")
+                } else {
+                    logInput(String(format: "会话控制 0x%08x", request.command), request.payload)
+                }
                 continue
             }
             try replyControl(socket, request, payload: payload)
