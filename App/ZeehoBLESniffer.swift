@@ -15,6 +15,7 @@ final class ZeehoBLESniffer: NSObject {
     private var lastPayload: [String: Data] = [:]
     private var repeatCount: [String: Int] = [:]
     private var connectWork: DispatchWorkItem?
+    private var suppressed = 0
 
     private func emit(_ text: String) {
         logHandler?("极核BLE侦测：\(text)")
@@ -116,8 +117,16 @@ extension ZeehoBLESniffer: CBCentralManagerDelegate {
         let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? true
         let isNew = candidates[identifier] == nil
         candidates[identifier] = (peripheral, name, RSSI.intValue, connectable)
-        if isNew {
+        guard isNew else { return }
+        let upper = (name ?? "").uppercased()
+        let interesting = RSSI.intValue > -85
+            || upper.contains("ZEE") || upper.contains("AE6") || upper.contains("CFDL")
+            || upper.contains("E6") || upper.contains("VIN") || upper.contains("CFMOTO")
+        if interesting {
             emit("发现 \(name ?? "(无名)") rssi=\(RSSI.intValue) \(summary)")
+        } else {
+            suppressed += 1
+            if suppressed % 40 == 0 { emit("（远处设备 \(suppressed) 台已略过，只列出 -85 dBm 内或名字可疑的）") }
         }
     }
 

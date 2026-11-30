@@ -399,6 +399,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var displayedVideo = false
     private var identity: AccessoryIdentity?
     private var running = false
+    private var zeehoAutoScanDone = false
     private var checkingForUpdates = false
     private var updateCheckTask: Task<Void, Never>?
     private var updateTimer: Timer?
@@ -413,6 +414,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if !running { modeChanged() }
+        if !zeehoAutoScanDone {
+            zeehoAutoScanDone = true
+            ZeehoBLESniffer.shared.start(reason: "打开 App") { [weak self] message in
+                DispatchQueue.main.async { self?.log(message) }
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
         }
