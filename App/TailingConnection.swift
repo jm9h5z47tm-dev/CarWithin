@@ -276,13 +276,11 @@ final class TailingConnection: @unchecked Sendable {
             }
             var payload = Data()
             if isZeeho {
-                if request.command == 0x10780,
-                   let text = String(data: request.payload, encoding: .utf8) {
-                    log("[侦测] 运行日志 0x00010780 \(request.payload.count)B: " + String(text.prefix(400)))
-                } else {
-                    let dump = request.payload.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
-                    log("[侦测] 控制帧 0x" + String(format: "%08X", request.command) + " \(request.payload.count)B " + dump)
-                }
+                // 每帧都带本地时间戳与完整载荷（JSON 直接出文本），便于把实体按键动作对到具体帧。
+                let stamp = String(format: "%.3f", Date().timeIntervalSince1970)
+                let detail = ZeehoInputParsing.describe(request.payload, limit: 300)
+                log("[侦测] t=\(stamp) 控制帧 0x" + String(format: "%08X", request.command)
+                    + " \(request.payload.count)B \(detail)")
             }
             switch request.command {
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:
