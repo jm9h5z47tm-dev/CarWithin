@@ -276,8 +276,13 @@ final class TailingConnection: @unchecked Sendable {
             }
             var payload = Data()
             if isZeeho {
-                let dump = request.payload.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
-                log("[侦测] 控制帧 0x" + String(format: "%08X", request.command) + " \(request.payload.count)B " + dump)
+                if request.command == 0x10780,
+                   let text = String(data: request.payload, encoding: .utf8) {
+                    log("[侦测] 运行日志 0x00010780 \(request.payload.count)B: " + String(text.prefix(400)))
+                } else {
+                    let dump = request.payload.prefix(32).map { String(format: "%02X", $0) }.joined(separator: " ")
+                    log("[侦测] 控制帧 0x" + String(format: "%08X", request.command) + " \(request.payload.count)B " + dump)
+                }
             }
             switch request.command {
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:

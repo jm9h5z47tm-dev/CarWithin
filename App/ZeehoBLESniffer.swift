@@ -57,15 +57,15 @@ final class ZeehoBLESniffer: NSObject {
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         let work = DispatchWorkItem { [weak self] in self?.connectStrongest() }
         connectWork = work
-        queue.asyncAfter(deadline: .now() + 12, execute: work)
+        queue.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private func connectStrongest() {
         guard let central else { return }
         central.stopScan()
         let sorted = candidates.values.sorted { $0.rssi > $1.rssi }
-        let targets = sorted.prefix(4).filter { $0.connectable && $0.rssi > -85 }
-        emit("扫描结束，共 \(candidates.count) 台设备；连接其中 \(targets.count) 台做特征值探测")
+        let targets = sorted.prefix(6).filter { $0.connectable && $0.rssi > -95 }
+        emit("3 秒窗口结束，共 \(candidates.count) 台设备；连接最强 \(targets.count) 台做特征值探测，并继续扫描 40 秒")
         for item in targets {
             guard connected[item.peripheral.identifier] == nil else { continue }
             connected[item.peripheral.identifier] = item.peripheral
