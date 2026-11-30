@@ -25,6 +25,8 @@ final class ZeehoOutput {
                onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
                onInput: @escaping (ZeehoInputEvent) -> Void = { _ in }) {
         stop()
+        // 把件按键诊断：仪表在投屏期间不往 TCP 送按键时，怀疑走整车 BLE，边投边扫。
+        ZeehoBLESniffer.shared.start(reason: "极核投屏", log: onLog)
         // 自动档按像素数放大码率（2048×968 是旧款 1024×480 的 4 倍，再留余量给文字边缘），
         // 手动档直接采用用户选的 Mbit/s；上限 24 Mbit/s 是为了压住帧率抖动。
         let automatic = min(24_000_000, Int((Double(frameRate.bitrate) * profile.bitrateScale).rounded()))
@@ -53,6 +55,7 @@ final class ZeehoOutput {
     }
 
     func stop() {
+        ZeehoBLESniffer.shared.stop()
         guard let previous = session else { return }
         session = nil
         previous.cancel()
