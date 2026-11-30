@@ -130,7 +130,8 @@ final class NativeReceiver {
                         targetAddress: configuration.zeehoAutomaticAddress ? "" : target, phone: legacyPhone,
                         onState: { [weak self] in self?.onZeehoState?($0) },
                         onLog: { [weak self] in self?.log($0) },
-                        requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "极核 6.2 寸解码恢复") })
+                        requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "极核 6.2 寸解码恢复") },
+                        onInput: { [weak self] in self?.handleZeehoInput($0) })
                 } else {
                     self.zeeho.start(localAddress: configuration.address,
                         targetAddress: configuration.zeehoAutomaticAddress ? "" : target,
@@ -141,7 +142,8 @@ final class NativeReceiver {
                         sourceSize: InstrumentFrameSize(width: configuration.width, height: configuration.height), phone: phone,
                         onState: { [weak self] in self?.onZeehoState?($0) },
                         onLog: { [weak self] in self?.log($0) },
-                        requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("极核解码恢复")) })
+                        requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("极核解码恢复")) },
+                        onInput: { [weak self] in self?.handleZeehoInput($0) })
                 }
             }
             if let profile = configuration.cfmotoProfile,
@@ -348,6 +350,54 @@ final class NativeReceiver {
             }
         }
     }
+    // MARK: - 极核仪表输入（车把按键 / 仪表屏触摸）
+
+    private var zeehoTouchPoints: [Int: TouchPoint] = [:]
+    private var zeehoLastButton: [Int: TimeInterval] = [:]
+
+    /// 极核投屏期间上报的输入（6.2 旧栈与共用 PXC 栈共用此入口）。
+    func handleZeehoInput(_ event: ZeehoInputEvent) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            switch event {
+            case let .button(code, type): self.handleZeehoButton(code: code, type: type)
+            case let .touch(x, y, slot, down): self.handleZeehoTouch(x: x, y: y, slot: slot, down: down)
+            }
+        }
+    }
+
+    private func handleZeehoButton(code: Int, type: Int) {
+        // 只处理按下/重复事件，EC_BTN_TYPE_UP 忽略。
+        guard type != ZeehoButtonCode.typeUp else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // 长按会连续上报同一个码，250 ms 内合并成一次，避免导航被反复顶回。
+        if let last = zeehoLastButton[code], now - last < 0.25 { return }
+        zeehoLastButton[code] = now
+        if code == ZeehoButtonCode.telephonyHangup {
+            guard let media = activeMedia else { return }
+            media.pressHID(CarPlayInfo.HID.telephony, Data([CarPlayInfo.TelephonyKey.drop.rawValue]), release: Data([0]))
+            return
+        }
+        guard let control = ZeehoButtonMapping.control(for: code) else {
+            log("极核按键 0x" + String(format: "%04X", UInt16(truncatingIfNeeded: code)) + " 暂无 CarPlay 映射")
+            return
+        }
+        press(control)
+    }
+
+    private func handleZeehoTouch(x: Int, y: Int, slot: Int, down: Bool) {
+        guard let size = displaySize else { return }
+        let width = max(size.width, 1), height = max(size.height, 1)
+        if down {
+            zeehoTouchPoints[slot] = TouchPoint(id: 1_000 + slot,
+                x: min(max(Double(x) / Double(width), 0), 1),
+                y: min(max(Double(y) / Double(height), 0), 1))
+        } else {
+            zeehoTouchPoints[slot] = nil
+        }
+        touches(source: "zeeho", Array(zeehoTouchPoints.values))
+    }
+
     /// Day/night appearance for CarPlay. Remembered across sessions and sent once the event channel is up.
     func setNightMode(_ night: Bool) {
         queue.async { [weak self] in

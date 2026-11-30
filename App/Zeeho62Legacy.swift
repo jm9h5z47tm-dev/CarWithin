@@ -6,6 +6,17 @@ import VideoToolbox
 // Original CarWithin v1.0.3 6.2-inch stack, isolated from SE+ adaptations.
 // Explicit adapters: IP discovery and AE6 1024×484 media/encoder negotiation.
 enum Zeeho62Legacy {
+    /// 输入事件与载荷解析统一放在 ZeehoInput.swift，6.2 旧栈与共用 PXC 栈共用同一套。
+    typealias InputEvent = ZeehoInputEvent
+
+    static func parseButton(_ payload: Data) -> (code: Int, type: Int)? {
+        ZeehoInputParsing.parseButton(payload)
+    }
+
+    static func parseTouch(_ payload: Data) -> (x: Int, y: Int, slot: Int, down: Bool)? {
+        ZeehoInputParsing.parseTouch(payload)
+    }
+
     // BEGIN ORIGINAL62 output
     /// Runs codecs and UDP writes off the CarPlay receive queue.
     final class ZeehoOutput {
@@ -27,9 +38,11 @@ enum Zeeho62Legacy {
         deinit { stop() }
 
         func start(localAddress: String, targetAddress: String, phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
-                   onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void) {
+                   onLog: @escaping (String) -> Void, requestKeyframe: @escaping () -> Void,
+                   onInput: @escaping (InputEvent) -> Void = { _ in }) {
             stop()
-            let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress, phone: phone, onState: onState, onLog: onLog, requestKeyframe: requestKeyframe)
+            let next = Session(queue: queue, localAddress: localAddress, targetAddress: targetAddress, phone: phone,
+                               onState: onState, onLog: onLog, requestKeyframe: requestKeyframe, onInput: onInput)
             session = next
             queue.sync { next.setBMSOverlay(bmsImage, configuration: bmsConfiguration) }
             next.start()
@@ -88,10 +101,10 @@ enum Zeeho62Legacy {
             private var status = ""
 
             init(queue: DispatchQueue, localAddress: String, targetAddress: String, phone: TailingPhoneInfo, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
-                 requestKeyframe: @escaping () -> Void) {
+                 requestKeyframe: @escaping () -> Void, onInput: @escaping (InputEvent) -> Void) {
                 self.queue = queue
                 self.connection = TailingConnection(localIP: localAddress, targetIP: targetAddress,
-                    profile: .zeeho62, phone: phone, log: onLog)
+                    profile: .zeeho62, phone: phone, log: onLog, onInput: onInput)
                 self.onState = onState
                 self.onLog = onLog
                 self.requestKeyframe = requestKeyframe
@@ -356,6 +369,7 @@ enum Zeeho62Legacy {
         private let ports: TailingPorts
         private let identityProvider: () throws -> TailingIdentity
         private let log: (String) -> Void
+        private let onInput: (InputEvent) -> Void
         private let condition = NSCondition()
         private var resources: [TailingSocket] = []
         private var timers: [DispatchSourceTimer] = []
@@ -380,9 +394,9 @@ enum Zeeho62Legacy {
 
         init(localIP: String, targetIP: String, profile: TailingDisplayProfile, phone: TailingPhoneInfo,
              ports: TailingPorts = .ios, identityProvider: @escaping () throws -> TailingIdentity = TailingIdentity.load,
-             log: @escaping (String) -> Void) {
+             log: @escaping (String) -> Void, onInput: @escaping (InputEvent) -> Void = { _ in }) {
             self.localIP = localIP; self.targetIP = targetIP; self.profile = profile; self.phone = phone
-            self.ports = ports; self.identityProvider = identityProvider; self.log = log
+            self.ports = ports; self.identityProvider = identityProvider; self.log = log; self.onInput = onInput
         }
 
         func start() throws {
@@ -612,6 +626,19 @@ enum Zeeho62Legacy {
                     condition.unlock()
                     log("仪表报告 HUName=\(name.debugDescription)，已回应本机 RSA2048 身份")
                     continue
+                case 0x10350 where isZeeho:
+                    // 仪表把车把按键编码成 {"code": EC_BTN_*, "type": EC_BTN_TYPE_*}。
+                    // 这是按键透传的关键入口：解析后交给 CarPlay HID，再回 0x10351 ack。
+                    if let event = Zeeho62Legacy.parseButton(request.payload) {
+                        log("极核按键 code=0x" + String(format: "%04X", UInt16(truncatingIfNeeded: event.code)) + " type=\(event.type)")
+                        onInput(.button(code: event.code, type: event.type))
+                    } else {
+                        log("[输入诊断] 极核按键 0x10350 \(request.payload.count) 字节: " + request.payload.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))
+                    }
+                case 0x10600 where isZeeho:
+                    // 部分固件在这个命令上携带按键/状态数据；先记录，不中断投屏。
+                    log("[输入诊断] 极核控制 0x10600 \(request.payload.count) 字节: " + request.payload.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))
+                    continue
                 case 0x10450:
                     let time = Int64(Date().timeIntervalSince1970 * 1_000)
                     payload = try TailingProtocol.json([
@@ -629,6 +656,13 @@ enum Zeeho62Legacy {
                 case 0x20021, 0x20031, 0x204c1, 0x20491, 0x20051, 0x20591, 0x205a1, 0x70000001:
                     continue // 回应不再回应，避免往返循环。
                 default:
+                    // 按键/状态类命令不应中断投屏；未知的协商命令仍然报错。
+                    if isZeeho && ((0x10300...0x103FF).contains(request.command)
+                        || (0x10600...0x106FF).contains(request.command)) {
+                        log("[输入诊断] 极核控制 0x" + String(format: "%08x", request.command)
+                            + " \(request.payload.count) 字节")
+                        continue
+                    }
                     throw TailingError.protocolFailure(String(format: "未支持的协商命令 0x%08x", request.command))
                 }
                 try replyControl(socket, request, payload: payload)
@@ -742,7 +776,14 @@ enum Zeeho62Legacy {
                     response = 0x31; payload.appendLE(UInt32(5002)); payload.appendLE(UInt32(1))
                 case 0x60:
                     response = 0x61; payload = try TailingProtocol.json(["supportFunction": 0])
-                case 0x20: continue // 不执行反控触摸。
+                case 0x20:
+                    // 仪表屏触摸（反控）。ECSDK 的载荷为 type/x/y/slot 四个小端字段。
+                    if let touch = Zeeho62Legacy.parseTouch(request.payload) {
+                        onInput(.touch(x: touch.x, y: touch.y, slot: touch.slot, down: touch.down))
+                    } else {
+                        log("[输入诊断] 极核反控 0x20 \(request.payload.count) 字节: " + request.payload.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " "))
+                    }
+                    continue
                 default:
                     response = 0x7f02
                     log(String(format: "媒体控制通道暂不支持 0x%04x", request.command))
