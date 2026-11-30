@@ -445,12 +445,26 @@ final class TailingConnection: @unchecked Sendable {
         // iOS 成功抓包中同屏状态只在启动时发送，反向连接随后用 0x70000000 保活。
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.hanlin.ninebotpro.tailing.status"))
         var identifier: UInt32 = isZeeho ? 7 : 6
+        var tick = 0
+        if isZeeho {
+            log("极核兼容：已回复车机 UUID 校验（0x103b0→0x103b1），并每 4 秒补发 0x20030 屏幕信息")
+        }
         timer.schedule(deadline: .now() + 2, repeating: 2)
         timer.setEventHandler { [weak self, weak socket] in
             guard let self, let socket else { return }
             do {
                 try socket.write(TailingProtocol.control(0x70000000, identifier: identifier))
                 identifier &+= 1
+                // 兼容实验：原厂易连方案会话中会周期性重发屏幕信息（0x20030）。
+                // 部分极核固件在开始投屏后长时间收不到该通知，会判定手机端失联并关闭投屏。
+                if self.isZeeho {
+                    tick += 1
+                    if tick % 2 == 0 {
+                        try socket.write(TailingProtocol.control(0x20030, identifier: identifier,
+                                                                 payload: TailingProtocol.json(self.phone.display(mode: 1))))
+                        identifier &+= 1
+                    }
+                }
             } catch { self.fail(TailingError.channel(CWL("发送会话保活"), error)) }
         }
         condition.lock()

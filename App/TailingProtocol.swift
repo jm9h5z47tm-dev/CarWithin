@@ -40,7 +40,10 @@ enum TailingProtocol {
     /// MotoPlay waits for an empty, identifier-preserving ack for these notifications.
     /// Commands that require a response body retain their dedicated handlers.
     static func zeehoExtensionReply(to request: Control, profile: TailingDisplayProfile) throws -> Data? {
-        guard profile == .zeehoSEPlus else { return nil }
+        // 极核各档位共用同一套 MotoPlay 扩展通知；0x103b0 是车机 UUID 校验请求
+        // （亿连 handleCheckCarUUID → 0x103b1）。早期只在 SE+ 上回复，AE4i Pro+
+        // 因为没有回执，仪表在开始投屏约 10 秒后自行关闭 10711/10922（实测日志）。
+        guard profile.isZeeho else { return nil }
         switch request.command {
         case 0x103b0, 0x103a0, 0x10470, 0x104a0, 0x10020:
             return try control(request.command + 1, identifier: request.identifier)
