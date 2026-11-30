@@ -40,4 +40,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Ae6play-unsigned-ipa
-          path: CarWithin-unsigned.ipa
+          path: Ae6play-unsigned.ipa
+          if-no-files-found: error
