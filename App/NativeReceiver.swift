@@ -148,6 +148,7 @@ final class NativeReceiver {
                         sourceSize: InstrumentFrameSize(width: configuration.width, height: configuration.height), phone: phone,
                         onState: { [weak self] in self?.onZeehoState?($0) },
                         onLog: { [weak self] in self?.log($0) },
+                        onInput: { [weak self] in self?.handleZeehoInput($0) },
                         requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("极核解码恢复")) })
                 }
             }
@@ -366,6 +367,36 @@ final class NativeReceiver {
             self.activeMedia?.touch(contacts)
         }
     }
+    /// 极核仪表把件按键（控制通道 0x10350）与触摸（辅助通道 0x20）：转成 CarPlay HID。
+    private var zeehoLastButton: (code: Int, at: Date)?
+    func handleZeehoInput(_ event: ZeehoInputEvent) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            switch event {
+            case let .button(code, type):
+                guard ZeehoKeyEventType.isActionable(type) else { return }
+                guard let control = ZeehoButtonMapping.control(for: code, type: type) else {
+                    self.log(String(format: CWL("极核按键 %@（事件 %@）暂无对应的 CarPlay 动作"),
+                                    ZeehoButtonCode.name(code), ZeehoKeyEventType.name(type)))
+                    return
+                }
+                let now = Date()
+                if let last = self.zeehoLastButton, last.code == code,
+                   now.timeIntervalSince(last.at) < 0.25 { return }
+                self.zeehoLastButton = (code, now)
+                self.log(String(format: CWL("极核按键 %@ → CarPlay「%@」"),
+                                ZeehoButtonCode.name(code), control.title))
+                self.press(control)
+            case let .touch(x, y, slot, down):
+                guard let size = self.displaySize else { return }
+                let point = TouchPoint(id: 1000 + slot,
+                    x: Double(x) / Double(max(size.width, 1)),
+                    y: Double(y) / Double(max(size.height, 1)))
+                self.touches(source: "zeeho", down ? [point] : [])
+            }
+        }
+    }
+
     func press(_ control: CarPlayControl) {
         queue.async { [weak self] in
             guard let self, let media = self.activeMedia else { self?.log(CWL("CarPlay 尚未连接，无法发送「{1}」", [String(describing: control.title)])); return }
