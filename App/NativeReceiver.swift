@@ -374,6 +374,20 @@ final class NativeReceiver {
             guard let self else { return }
             switch event {
             case let .button(code, type):
+                if type == ZeehoKeyEventType.up {
+                    self.stopZeehoRepeat()
+                    self.zeehoLongPressConsumed = nil
+                    return
+                }
+                if type == ZeehoKeyEventType.longPress {
+                    // ▲/▼ 按住 = 连续滚动；其余长按只触发一次，直到抬起。
+                    if let control = ZeehoButtonMapping.repeatable(for: code) {
+                        self.startZeehoRepeat(code: code, control: control)
+                        return
+                    }
+                    guard self.zeehoLongPressConsumed != code else { return }
+                    self.zeehoLongPressConsumed = code
+                }
                 guard ZeehoKeyEventType.isActionable(type) else { return }
                 guard let control = ZeehoButtonMapping.control(for: code, type: type) else {
                     self.log(String(format: CWL("极核按键 %@（事件 %@）暂无对应的 CarPlay 动作"),
@@ -381,9 +395,11 @@ final class NativeReceiver {
                     return
                 }
                 let now = Date()
-                if let last = self.zeehoLastButton, last.code == code,
+                if type != ZeehoKeyEventType.longPress,
+                   let last = self.zeehoLastButton, last.code == code,
                    now.timeIntervalSince(last.at) < 0.25 { return }
                 self.zeehoLastButton = (code, now)
+                self.stopZeehoRepeat()
                 self.log(String(format: CWL("极核按键 %@ → CarPlay「%@」"),
                                 ZeehoButtonCode.name(code), control.title))
                 self.press(control)
@@ -395,6 +411,35 @@ final class NativeReceiver {
                 self.touches(source: "zeeho", down ? [point] : [])
             }
         }
+    }
+
+    /// 按住 ▲/▼ 的连续滚动：车机只在按住时每约 3 秒补一个 `LONG_PRESS` 帧，
+    /// 跟它走会一顿一顿；这里自己按固定节奏发，抬手（`UP`）即停。
+    private var zeehoRepeatTimer: DispatchSourceTimer?
+    private var zeehoRepeatCode: Int?
+    private var zeehoLongPressConsumed: Int?
+
+    private func startZeehoRepeat(code: Int, control: CarPlayControl) {
+        if zeehoRepeatCode == code, zeehoRepeatTimer != nil { return }
+        stopZeehoRepeat()
+        zeehoRepeatCode = code
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(350), repeating: .milliseconds(180))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.zeehoRepeatCode == code else { return }
+            self.press(control)
+        }
+        timer.resume()
+        zeehoRepeatTimer = timer
+        log(String(format: CWL("极核按键 %@ 按住 → 连续「%@」"),
+                   ZeehoButtonCode.name(code), control.title))
+    }
+
+    private func stopZeehoRepeat() {
+        guard zeehoRepeatTimer != nil else { return }
+        zeehoRepeatTimer?.cancel()
+        zeehoRepeatTimer = nil
+        zeehoRepeatCode = nil
     }
 
     func press(_ control: CarPlayControl) {

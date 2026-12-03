@@ -52,6 +52,8 @@ final class TailingConnection: @unchecked Sendable {
     private var mediaStarted = false
     /// 诊断用：每个会话里每种命令只记录一次到达，确认车机到底发不发按键帧。
     private var seenControlCommands: Set<UInt32> = []
+    /// AE6 Pro 屏无触控，`0x20` 在实测里是别的状态帧；只记第一次，避免刷屏。
+    private var loggedAuxiliaryTouch = false
     private var mediaSize: InstrumentFrameSize?
     private var isZeeho: Bool { profile.isZeeho }
     private var dashboard: String { profile.isZeeho ? CWL("极核") : CWL("台铃") }
@@ -482,11 +484,12 @@ final class TailingConnection: @unchecked Sendable {
             case 0x60:
                 response = 0x61; payload = try TailingProtocol.json(["supportFunction": 0])
             case 0x20:
-                // 仪表屏触摸：type(u16) x(u16) y(u16) slot(u16)，无法解析时只记录原始载荷。
+                // 仪表屏触摸：type(u16) x(u16) y(u16) slot(u16)；解析不了时只记第一次原始载荷。
                 if let touch = ZeehoInputParsing.parseTouch(request.payload) {
                     onInput(.touch(x: touch.x, y: touch.y, slot: touch.slot, down: touch.down))
-                } else {
-                    logInput("反控触摸 0x20", request.payload)
+                } else if !loggedAuxiliaryTouch {
+                    loggedAuxiliaryTouch = true
+                    logInput("辅助通道 0x20（载荷格式未识别，只记首次）", request.payload)
                 }
                 continue
             default:

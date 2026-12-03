@@ -140,6 +140,16 @@ enum ZeehoInputParsing {
 /// - `LEFT/RIGHT` 在 CarPlay 旋钮 HID 里没有对应方向，暂按「返回 / 选择」处理，
 ///   待实车确认再调。
 enum ZeehoButtonMapping {
+    /// 按住时由调用方反复发送（`NativeReceiver` 的定时器），而不是跟着车机 3 秒一次的
+    /// `LONG_PRESS` 帧走，这样滚动手感才连续。
+    static func repeatable(for code: Int) -> CarPlayControl? {
+        switch code {
+        case ZeehoButtonCode.dpadUp: return .knobPrevious
+        case ZeehoButtonCode.dpadDown: return .knobNext
+        default: return nil
+        }
+    }
+
     static func control(for code: Int, type: Int) -> CarPlayControl? {
         switch type {
         case ZeehoKeyEventType.click:
@@ -161,7 +171,11 @@ enum ZeehoButtonMapping {
             }
         case ZeehoKeyEventType.longPress:
             // 长按 BACK 不走车机的短按拦截，可以安全地当作「返回上一级」。
-            return code == ZeehoButtonCode.back ? .back : nil
+            switch code {
+            case ZeehoButtonCode.back: return .back
+            case ZeehoButtonCode.dpadCenter: return .siri
+            default: return nil
+            }
         default:
             return nil
         }
