@@ -217,6 +217,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let cfmotoStatus = StatusLabel()
     private let cfmotoAddressField = UITextField()
     private let instrumentAutoStartSwitch = UISwitch()
+    private let logUploadSwitch = UISwitch()
     private let connectionAutoStartSwitch = UISwitch()
     private var instrumentAutoStartTimer: Timer?
     private var instrumentAutoStartProbing = false
@@ -512,6 +513,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        LogUploader.shared.start()
         if !running { modeChanged() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
@@ -2546,6 +2548,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
         LocalDiagnosticLog.append("\(timestamp)  \(message)")
+        LogUploader.shared.append("\(timestamp)  \(message)")
         NSLog("[CarWithin] %@", message)
     }
 }
@@ -4088,6 +4091,11 @@ extension ReceiverViewController {
         return controller
     }
 
+    @objc private func logUploadSwitchChanged() {
+        LogUploader.setOn(logUploadSwitch.isOn)
+        log(LogUploader.isOn ? "实时日志上传：已开启" : "实时日志上传：已关闭")
+    }
+
     private func instrumentAutoStartSection(control: UISwitch) -> SettingsSection {
         SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("默认关闭。支持春风 5/6.2 寸、极核、九号、台铃 4.3 寸及首驱 4.3 寸。加入仪表 Wi-Fi 并填好 CarPlay 网络设置后，保持 App 在前台并退出设置，收到仪表应答后自动启动。手动停止后，可重新打开开关以在同一网络重试。"), [
             .control(CWL("检测到仪表后自动启动"), icon: ("bolt.car.fill", .systemOrange), control)
@@ -4095,11 +4103,20 @@ extension ReceiverViewController {
     }
 
     private func experimentSections() -> [SettingsSection] {
-        var sections = [instrumentAutoStartSection(control: instrumentAutoStartSwitch), SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
+        var sections: [SettingsSection] = []
+        if LogUploader.isAvailable {
+            logUploadSwitch.isOn = LogUploader.isOn
+            logUploadSwitch.addTarget(self, action: #selector(logUploadSwitchChanged), for: .valueChanged)
+            sections.append(SettingsSection(CWL("实时日志上传（测试）"), footer: CWL("测试专用构建。开启后每 5 秒或攒够 50 行就把运行日志上传到开发者服务器，用于远程排查。正式版构建不含此功能。"), [
+                .control(CWL("上传日志到服务器"), icon: ("arrow.up.doc.fill", .systemTeal), logUploadSwitch)
+            ]))
+        }
+        sections.append(instrumentAutoStartSection(control: instrumentAutoStartSwitch))
+        sections.append(SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
             .action(CWL("测试本机传输能力"), icon: ("checkmark.shield.fill", .systemPink), detail: { [unowned self] in self.statusLabel.text }) { [unowned self] in
                 self.testSameDeviceTransport()
             }
-        ])]
+        ]))
         if UIDevice.current.userInterfaceIdiom == .pad {
             sections.append(SettingsSection(CWL("iPad 模式"), footer: CWL("接收其他 iPhone 的 CarPlay，或把这台设备的 CarPlay 投送到另一台 iPad。"), [.view(modeControl)]))
             if modeControl.selectedSegmentIndex == 0 {

@@ -63,6 +63,10 @@
 			</array>
 		</dict>
 	</dict>
+	<key>CWLogUploadEnabled</key>
+	<true/>
+	<key>CWLogUploadEndpoint</key>
+	<string></string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
