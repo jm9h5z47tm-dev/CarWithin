@@ -375,8 +375,15 @@ final class NativeReceiver {
             switch event {
             case let .button(code, type):
                 if type == ZeehoKeyEventType.up {
+                    self.cancelZeehoHold()
                     self.stopZeehoRepeat()
                     self.zeehoLongPressConsumed = nil
+                    return
+                }
+                if type == ZeehoKeyEventType.down,
+                   let control = ZeehoButtonMapping.repeatable(for: code) {
+                    // 不等车机的 LONG_PRESS 帧：按下后 400 ms 未抬起即视为按住。
+                    self.scheduleZeehoHold(code: code, control: control)
                     return
                 }
                 if type == ZeehoKeyEventType.longPress {
@@ -415,9 +422,26 @@ final class NativeReceiver {
 
     /// 按住 ▲/▼ 的连续滚动：车机只在按住时每约 3 秒补一个 `LONG_PRESS` 帧，
     /// 跟它走会一顿一顿；这里自己按固定节奏发，抬手（`UP`）即停。
+    private var zeehoHoldWork: DispatchWorkItem?
     private var zeehoRepeatTimer: DispatchSourceTimer?
     private var zeehoRepeatCode: Int?
     private var zeehoLongPressConsumed: Int?
+
+    private func scheduleZeehoHold(code: Int, control: CarPlayControl) {
+        cancelZeehoHold()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.zeehoHoldWork = nil
+            self.startZeehoRepeat(code: code, control: control)
+        }
+        zeehoHoldWork = work
+        queue.asyncAfter(deadline: .now() + .milliseconds(400), execute: work)
+    }
+
+    private func cancelZeehoHold() {
+        zeehoHoldWork?.cancel()
+        zeehoHoldWork = nil
+    }
 
     private func startZeehoRepeat(code: Int, control: CarPlayControl) {
         if zeehoRepeatCode == code, zeehoRepeatTimer != nil { return }

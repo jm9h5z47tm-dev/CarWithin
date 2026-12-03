@@ -135,8 +135,8 @@ enum ZeehoInputParsing {
 }
 
 /// 极核按键 → CarPlay HID。设计取舍：
-/// - `BACK` 短按会被车机 `cf_dash` 的 `EasyConnectPage::keyEvent` 抢走并退出投屏页，
-///   因此只映射**长按** BACK 为返回（反汇编 0x68dd1c 只在 `SHORT_CLICK` 时拦截）。
+/// - `BACK`（0x2012）在 AE6 Pro 上是整车**倒车挡**，短按被 `cf_dash` 抢走、长按也不应
+///   被 CarPlay 占用，因此完全不映射。
 /// - `LEFT/RIGHT` 在 CarPlay 旋钮 HID 里没有对应方向，暂按「返回 / 选择」处理，
 ///   待实车确认再调。
 enum ZeehoButtonMapping {
@@ -170,9 +170,9 @@ enum ZeehoButtonMapping {
             default: return nil
             }
         case ZeehoKeyEventType.longPress:
-            // 长按 BACK 不走车机的短按拦截，可以安全地当作「返回上一级」。
+            // 实测 AE6 Pro：长按确认键可正常唤出 Siri；BACK 属整车倒挡，不参与映射。
             switch code {
-            case ZeehoButtonCode.back: return .back
+            // AE6 Pro 的 BACK 键是整车「倒车挡」，绝不能映射，否则骑行中会误挂倒挡。
             case ZeehoButtonCode.dpadCenter: return .siri
             default: return nil
             }
