@@ -91,6 +91,13 @@ final class LogUploader {
         }
     }
 
+    /// 带本机时间戳的直接日志（UI 之外，例如场景切换）。
+    func appendStamped(_ text: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        append(formatter.string(from: Date()) + "  " + text)
+    }
+
     // MARK: - 上传（需在 queue 上调用）
 
     private func flushLocked() {

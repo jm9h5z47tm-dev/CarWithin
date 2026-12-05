@@ -514,6 +514,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         LogUploader.shared.start()
+        Heartbeat.start { [weak self] in self?.log($0) }
         if !running { modeChanged() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
