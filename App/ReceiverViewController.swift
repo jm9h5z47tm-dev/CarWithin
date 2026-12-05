@@ -2819,6 +2819,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
         LocalDiagnosticLog.append("\(timestamp)  \(message)")
+        LogUploader.shared.append("\(timestamp)  \(message)")
         NSLog("[CarWithin] %@", message)
     }
 }
