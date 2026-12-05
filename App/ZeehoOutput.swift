@@ -176,18 +176,25 @@ final class ZeehoOutput {
                             try connection.waitForH264Request()
                             nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(frameRate.rawValue)
                             guard active else { break }
-                            let result = queue.sync { () -> H264EncodedFrame? in
-                                guard active, let image = latest else { return nil }
-                                return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
+                            // 每帧必须单独建 autoreleasepool：CarPlay 源画面与仪表尺寸不同时会逐帧
+                            // 生成 CGImage/CIImage/CVPixelBuffer（2048×968 → 1024×484 时每帧数 MB）。
+                            // 若整段循环共用一个池，这些对象会累积到整个投屏会话（实测 120 MB/s 涨到被系统杀掉）。
+                            let result = autoreleasepool { () -> H264EncodedFrame? in
+                                queue.sync { () -> H264EncodedFrame? in
+                                    guard active, let image = latest else { return nil }
+                                    return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
+                                }
                             }
                             guard let result else {
                                 // Preserve the pending pull request until an encodable frame is available.
                                 var recovered: H264EncodedFrame?
                                 for _ in 0..<20 where active && recovered == nil {
                                     Thread.sleep(forTimeInterval: 0.05)
-                                    recovered = queue.sync {
-                                        guard let image = latest else { return nil }
-                                        return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
+                                    recovered = autoreleasepool { () -> H264EncodedFrame? in
+                                        queue.sync {
+                                            guard let image = latest else { return nil }
+                                            return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
+                                        }
                                     }
                                 }
                                 guard let recovered else { throw TailingError.timeout(CWL("等待 H.264 编码画面")) }
@@ -243,7 +250,7 @@ final class ZeehoOutput {
             queue.async { [self] in
                 defer { lock.withLock { queued -= 1 } }
                 guard lock.withLock({ !cancelled && acceptingFrames }) else { return }
-                decode(data, keyframe: keyframe)
+                autoreleasepool { decode(data, keyframe: keyframe) }
             }
         }
 
