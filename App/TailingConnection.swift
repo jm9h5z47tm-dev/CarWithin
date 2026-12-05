@@ -463,7 +463,13 @@ final class TailingConnection: @unchecked Sendable {
                       echoed == signature else { throw TailingError.protocolFailure(CWL("媒体身份回显不匹配")) }
                 try identity.verify(echoed, huid: huid)
                 condition.lock()
-                if mediaStarted, mediaSize != size {
+                let previous = mediaSize
+                if let previous {
+                    log("极核媒体尺寸：仪表上报 \(reported) → 编码 \(size)（上一轮 \(previous)）")
+                } else {
+                    log("极核媒体尺寸：仪表上报 \(reported) → 编码 \(size)")
+                }
+                if mediaStarted, let previous, previous != size {
                     condition.unlock()
                     throw TailingError.protocolFailure("仪表已改为 \(size)，请重新连接以切换编码尺寸")
                 }

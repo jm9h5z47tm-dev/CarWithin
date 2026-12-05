@@ -18,8 +18,8 @@ final class LogUploader {
     private var started = false
     private var loggedFailure = false
     private let maxBuffer = 2000
-    private let batchLines = 50
-    private let flushInterval: TimeInterval = 5
+    private let batchLines = 20
+    private let flushInterval: TimeInterval = 1
 
     /// 该构建是否内置上传能力（Info.plist 开关）。
     static var isAvailable: Bool {
