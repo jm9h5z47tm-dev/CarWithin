@@ -15,6 +15,7 @@ final class BleProbeViewController: UIViewController, CBCentralManagerDelegate,
     private let logView = UITextView()
     private let status = UILabel()
     private var scanTimer: Timer?
+    private var scanning = false
 
     private static let uartService = CBUUID(string: "49535343-FE7D-4AE5-8FA9-9FAFD205E455")
 
