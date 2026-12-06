@@ -689,6 +689,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         super.viewDidAppear(animated)
         LogUploader.shared.start()
         Heartbeat.start { [weak self] in self?.log($0) }
+        BmsLabPresenter.presentIfNeeded(from: self) { [weak self] in self?.log($0) }
         if !running { modeChanged() }
         runPendingProjectionCommand()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
