@@ -7,7 +7,7 @@ import Security
 
 /// Login state for the Hellobike (小哈换电) cloud battery service.
 /// The session is device-local: token/ticket never leave this phone.
-final class HellobikeBatterySession: Codable, Equatable {
+final class HellobikeBatterySession: Codable {
     var phone: String
     var token: String
     var ticket: String
