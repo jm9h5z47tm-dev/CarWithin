@@ -243,7 +243,7 @@ final class BmsLabViewController: UIViewController, CBCentralManagerDelegate,
             central?.stopScan(); scanTimer?.invalidate()
             if let old = peripheral, old.identifier != p.identifier { central?.cancelPeripheralConnection(old) }
             peripheral = p; p.delegate = self
-            note("手动连接 \(p.name ?? p.identifier.uuidString.prefix(8))")
+            note("手动连接 \(p.name ?? String(p.identifier.uuidString.prefix(8)))")
             central?.connect(p, options: nil)
         } else {
             let plan = plans[indexPath.row - candidates.count - 1]
