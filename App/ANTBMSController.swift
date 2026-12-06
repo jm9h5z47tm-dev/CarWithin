@@ -33,6 +33,14 @@ final class ANTBMSController: NSObject {
     private var bmsSessionFamily: BMSFamily?
     private var bmsStructureKey = ""
     private let bmsClient = ANTBMSClient()
+    private let hbSource = HellobikeBatterySource()
+    private var hbSnapshot: HellobikeBatterySnapshot?
+    private var bmsSourceMode = BMSSourceMode.saved
+    private let bmsSourceMenu = ChoiceMenu(items: BMSSourceMode.menuItems.map(\.title))
+    private let hbPhoneField = UITextField()
+    private let hbCodeField = UITextField()
+    private let hbStatus = StatusLabel()
+    private weak var hbPage: SettingsPageController?
     private let bmsOverlay = BMSOverlayPresenter()
     private let bmsEnabledSwitch = UISwitch()
     private let bmsOverlaySwitch = UISwitch()
@@ -71,6 +79,18 @@ final class ANTBMSController: NSObject {
     func setReceiving(_ active: Bool) {
         receiving = active
         if active { beginBMSSessionIfNeeded() } else { finishBMSSession() }
+        updateSourcePolling()
+    }
+
+    private func updateSourcePolling() {
+        let cloud = bmsSourceMode == .hellobike
+        if cloud && receiving && bmsEnabledSwitch.isOn {
+            hbSource.start()
+        } else {
+            hbSource.stop()
+        }
+        // 换电模式与保护板/电量计互斥：云端模式下必须停掉 BLE 扫描与连接
+        if cloud { bmsClient.stop() }
     }
 
     func attach(to surface: UIView) {
@@ -153,6 +173,19 @@ final class ANTBMSController: NSObject {
             self?.onImage?(image, configuration)
         }
         bmsClient.onLog = { [weak self] message in self?.onLog?("BMS：" + message) }
+        bmsSourceMenu.selectedSegmentIndex = BMSSourceMode.menuIndex(for: bmsSourceMode)
+        bmsSourceMenu.addAction(UIAction { [weak self] _ in self?.bmsSourceChanged() }, for: .valueChanged)
+        hbPhoneField.keyboardType = .numberPad
+        hbCodeField.keyboardType = .numberPad
+        hbSource.onUpdate = { [weak self] snapshot, error in
+            guard let self else { return }
+            self.hbSnapshot = snapshot
+            self.refreshBMS()
+            if let error { self.hbStatus.text = error.localizedDescription }
+            else if let snapshot { self.hbStatus.text = snapshot.summaryText }
+        }
+        hbSource.onLog = { [weak self] in self?.onLog?($0) }
+        HellobikeBatteryClient.logHandler = { [weak self] message in self?.onLog?(message) }
         bmsClient.onChange = { [weak self] in self?.refreshBMS() }
         if bmsEnabledSwitch.isOn { bmsClient.start() }
         refreshBMS()
@@ -213,7 +246,7 @@ final class ANTBMSController: NSObject {
     }
 
     private func refreshBMS(forceSettingsUI: Bool = false) {
-        let reading = bmsClient.freshReading
+        let reading = bmsSourceMode == .hellobike ? hbSnapshot?.reading() : bmsClient.freshReading
         onLiveReading?(bmsEnabledSwitch.isOn ? reading : nil)
         if bmsSessionStartedAt != nil, bmsSessionDevice != bmsClient.selectedID || bmsSessionFamily != bmsClient.selectedFamily || bmsClient.isConfirmingSelection {
             finishBMSSession()
@@ -285,22 +318,31 @@ final class ANTBMSController: NSObject {
     }
     func settingsPage() -> SettingsPageController {
         let root = page("电池与 BMS") { [unowned self] in
-            [SettingsSection(CWL("电池与保护板"), [
-                .control(CWL("读取 BMS 数据"), self.bmsEnabledSwitch),
-                .note(self.bmsStatus),
-                .page("连接设备", icon: ("antenna.radiowaves.left.and.right", .systemBlue), detail: { [unowned self] in
-                    self.bmsClient.selectedName
-                }) { [unowned self] in self.bmsDevicesPage() }
-            ]),
-            SettingsSection(CWL("数据显示"), [
+            var sections: [SettingsSection] = []
+            var sourceRows: [SettingsRow] = [.control(CWL("数据来源"), self.bmsSourceMenu)]
+            if self.bmsSourceMode == .hellobike {
+                sourceRows.append(.page(CWL("小哈换电账号"), icon: ("personalhotspot", .systemOrange), detail: { [unowned self] in
+                    if let session = HellobikeBatterySessionStore.load() { return session.maskedPhone }
+                    return CWL("未登录")
+                }) { [unowned self] in self.hellobikePage() })
+            }
+            sections.append(SettingsSection(CWL("数据来源"), footer: CWL("「换电」使用小哈换电云端数据，与保护板/电量计互斥。"), sourceRows))
+            if self.bmsSourceMode != .hellobike {
+                sections.append(SettingsSection(CWL("电池与保护板"), [
+                    .control(CWL("读取 BMS 数据"), self.bmsEnabledSwitch),
+                    .note(self.bmsStatus),
+                    .page("连接设备", icon: ("antenna.radiowaves.left.and.right", .systemBlue), detail: { [unowned self] in
+                        self.bmsClient.selectedName
+                    }) { [unowned self] in self.bmsDevicesPage() }
+                ]))
+            }
+            sections.append(SettingsSection(CWL("数据显示"), [
                 .control(CWL("在悬浮窗显示 BMS"), icon: ("rectangle.topthird.inset.filled", .systemBlue), self.bmsOverlaySwitch)
-            ] + (self.liveActivityRows?() ?? [])),
-            SettingsSection("实时电池", footer: self.bmsClient.selectedFamily == .xiaoha
-                ? "小哈仅从 HBB 名称广播读取电量，不建立 GATT 连接。后台更新受 iOS 广播限制，超过 5 秒没有有效广播会清空旧值。"
-                : "只显示最近 5 秒内的有效数据，断开后自动清空旧值。总容量为设备报告的额定或配置容量，不代表实测健康容量；陆行剩余容量按 SOC × 额定容量计算。未提供的容量显示 --。", [.view(self.bmsLiveSummary)]),
-            SettingsSection("显示与记录", [
+            ] + (self.liveActivityRows?() ?? [])))
+            sections.append(SettingsSection("实时电池", footer: self.liveFooterText(), [.view(self.bmsLiveSummary)]))
+            sections.append(SettingsSection("显示与记录", [
                 .page(CWL("板型与支持范围"), icon: ("cpu", .systemBlue), detail: { [unowned self] in
-                    self.bmsClient.selectedFamily.title
+                    self.bmsSourceMode == .hellobike ? CWL("小哈换电（云端）") : self.bmsClient.selectedFamily.title
                 }) { [unowned self] in self.bmsFamilyPage() },
                 .page("卡片显示", icon: ("rectangle.topthird.inset.filled", .systemBlue), detail: { [unowned self] in
                     "\(self.bmsCardConfiguration.fields.count) 项 · \(self.bmsCardConfiguration.size.title)号"
@@ -308,10 +350,11 @@ final class ANTBMSController: NSObject {
                 .page("本次统计与记录", icon: ("chart.xyaxis.line", .systemGreen)) { [unowned self] in self.bmsStatisticsPage() },
                 .page("电池详情", icon: ("list.bullet.rectangle", .systemGray)) { [unowned self] in
                     self.page("电池详情") { [unowned self] in
-                        [SettingsSection("实时参数", footer: "仅显示所选协议已返回的字段。蚂蚁、蓝宝和陆行保留原厂电流符号；其他适配器以放电为正。", [.note(self.bmsDetails)])]
+                        [SettingsSection("实时参数", footer: self.detailsFooterText(), [.note(self.bmsDetails)])]
                     }
                 }
-            ])]
+            ]))
+            return sections
         }
         root.onLeave = { [weak self, weak root] in
             guard let self, let root, root.navigationController?.presentingViewController == nil,
@@ -322,6 +365,105 @@ final class ANTBMSController: NSObject {
         rootPage = root
         refreshBMS(forceSettingsUI: true)
         return root
+    }
+
+    private func liveFooterText() -> String {
+        switch bmsSourceMode {
+        case .hellobike:
+            return CWL("云端上报：换电电池静置时可能十几分钟才更新一次；超过 30 分钟没有新上报会在卡片标注「数据可能过期」。")
+        case .off:
+            return CWL("数据来源已关闭。")
+        default:
+            if bmsClient.selectedFamily == .xiaoha {
+                return CWL("小哈仅从 HBB 名称广播读取电量，不建立 GATT 连接。后台更新受 iOS 广播限制，超过 5 秒没有有效广播会清空旧值。")
+            }
+            return CWL("只显示最近 5 秒内的有效数据，断开后自动清空旧值。总容量为设备报告的额定或配置容量，不代表实测健康容量；陆行剩余容量按 SOC × 额定容量计算。未提供的容量显示 --。")
+        }
+    }
+
+    private func detailsFooterText() -> String {
+        bmsSourceMode == .hellobike
+            ? CWL("数据来自小哈换电云端：总压、电流、四路 NTC 温度与 20 串单体电压；未提供的字段显示 --。")
+            : CWL("仅显示所选协议已返回的字段。蚂蚁、蓝宝和陆行保留原厂电流符号；其他适配器以放电为正。")
+    }
+
+    @objc private func bmsSourceChanged() {
+        bmsSourceMode = BMSSourceMode.menuItems[min(bmsSourceMenu.selectedSegmentIndex, BMSSourceMode.menuItems.count - 1)]
+        BMSSourceMode.saved = bmsSourceMode
+        updateSourcePolling()
+        if bmsSourceMode == .hellobike { hbSource.refresh(force: true) }
+        refreshBMS(forceSettingsUI: true)
+    }
+
+    private func hellobikePage() -> SettingsPageController {
+        let logged = HellobikeBatterySessionStore.load() != nil
+        let page = self.page(CWL("小哈换电账号")) { [unowned self] in
+            var sections: [SettingsSection] = []
+            if logged {
+                sections.append(SettingsSection(CWL("已登录"), [
+                    .info(CWL("账号"), HellobikeBatterySessionStore.load()?.maskedPhone ?? ""),
+                    .note(self.hbStatus)
+                ]))
+                sections.append(SettingsSection(footer: CWL("退出后本机不再保存 token，卡片回到未登录状态。"), [
+                    .action(CWL("退出登录"), destructive: true) { [unowned self] in
+                        HellobikeBatteryClient.shared.logout()
+                        self.hbSnapshot = nil
+                        self.updateSourcePolling()
+                        self.refreshBMS(forceSettingsUI: true)
+                        if let page = self.hbPage { page.navigationController?.popViewController(animated: true) }
+                    }
+                ]))
+            } else {
+                sections.append(SettingsSection(CWL("登录"), [
+                    .field(CWL("手机号"), self.hbPhoneField, placeholder: "11 位手机号"),
+                    .action(CWL("发送验证码")) { [unowned self] in self.sendHellobikeCode() },
+                    .field(CWL("验证码"), self.hbCodeField, placeholder: "6 位验证码"),
+                    .action(CWL("登录")) { [unowned self] in self.loginHellobike() },
+                    .note(self.hbStatus)
+                ]))
+                sections.append(SettingsSection(footer: CWL("登录直接用你自己的小哈换电账号，请求从本机直连哈啰服务器，不经过任何第三方。"), []))
+            }
+            return sections
+        }
+        hbPage = page
+        return page
+    }
+
+    private func sendHellobikeCode() {
+        let phone = hbPhoneField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard phone.count == 11 else { hbStatus.text = CWL("请输入 11 位手机号"); return }
+        hbStatus.text = CWL("正在发送验证码…")
+        HellobikeBatteryClient.shared.sendCode(phone: phone) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success: self.hbStatus.text = CWL("验证码已发送，5 分钟内有效")
+                case .failure(let error): self.hbStatus.text = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func loginHellobike() {
+        let phone = hbPhoneField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        let code = hbCodeField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard phone.count == 11, code.count >= 4 else { hbStatus.text = CWL("请填写手机号和验证码"); return }
+        hbStatus.text = CWL("正在登录…")
+        HellobikeBatteryClient.shared.login(phone: phone, code: code) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let session):
+                    self.hbStatus.text = CWL("登录成功：") + session.maskedPhone
+                    self.bmsSourceMode = .hellobike
+                    BMSSourceMode.saved = .hellobike
+                    self.bmsSourceMenu.selectedSegmentIndex = BMSSourceMode.menuIndex(for: .hellobike)
+                    self.updateSourcePolling()
+                    self.hbSource.refresh(force: true)
+                    self.refreshBMS(forceSettingsUI: true)
+                case .failure(let error):
+                    self.hbStatus.text = error.localizedDescription
+                }
+            }
+        }
     }
 
     private func bmsDevicesPage() -> SettingsPageController {
@@ -371,9 +513,14 @@ final class ANTBMSController: NSObject {
 
     private func bmsFamilyPage() -> SettingsPageController {
         page(CWL("板型与支持范围")) { [unowned self] in
-            var sections = [SettingsSection("当前设备", footer: self.bmsClient.selectedFamily.supportDescription, [
-                .info("设备", self.bmsClient.selectedName),
-                .info(CWL("协议型号"), self.bmsClient.freshReading?.extraDetails["协议"] ?? self.bmsClient.selectedFamily.protocolDescription),
+            let cloudMode = self.bmsSourceMode == .hellobike
+            let currentTitle = cloudMode ? CWL("小哈换电（云端）") : self.bmsClient.selectedName
+            let currentSubtitle = cloudMode
+                ? (HellobikeBatterySessionStore.load().map { CWL("已登录 ") + $0.maskedPhone } ?? CWL("未登录小哈换电账号"))
+                : self.bmsClient.selectedFamily.supportDescription
+            var sections = [SettingsSection(CWL("当前设备"), footer: currentSubtitle, [
+                .info(CWL("设备"), currentTitle),
+                .info(CWL("协议型号"), cloudMode ? CWL("Hellobike 云端 API") : (self.bmsClient.freshReading?.extraDetails["协议"] ?? self.bmsClient.selectedFamily.protocolDescription)),
                 .note(self.bmsStatus)
             ])]
             if self.bmsClient.selectedID != nil {
@@ -382,23 +529,49 @@ final class ANTBMSController: NSObject {
                         .action(CWL("设置模块登录信息"), icon: ("key", .systemBlue)) { [unowned self] in self.configureBMSAccess() }
                     ]))
                 }
-                for category in BMSFamily.Category.allCases {
-                    let rows = category.families.map { family -> SettingsRow in
-                        var row = SettingsRow.action(family.title) { [unowned self] in
-                            self.bmsClient.setFamily(family); self.reloadVisibleSettings()
+            }
+            for category in BMSFamily.Category.allCases {
+                let rows = category.families.map { family -> SettingsRow in
+                    if family == .hellobikeCloud {
+                        var row = SettingsRow.page(family.title, icon: ("bolt.horizontal.circle", .systemOrange), detail: { [unowned self] in
+                            if self.bmsSourceMode != .hellobike { return CWL("点选以切换到换电模式") }
+                            return HellobikeBatterySessionStore.load() != nil ? CWL("已登录") : CWL("需登录")
+                        }) { [unowned self] in
+                            self.bmsSourceMode = .hellobike
+                            BMSSourceMode.saved = .hellobike
+                            self.bmsSourceMenu.selectedSegmentIndex = BMSSourceMode.menuIndex(for: .hellobike)
+                            self.updateSourcePolling()
+                            self.hbSource.refresh(force: true)
+                            self.refreshBMS(forceSettingsUI: true)
+                            return self.hellobikePage()
                         }
-                        row.checked = { [unowned self] in self.bmsClient.selectedFamily == family }
                         row.subtitle = { family.supportDescription }
+                        row.isEnabled = { true }
                         return row
                     }
-                    sections.append(SettingsSection(category.title, footer: "更改后按所选协议重新连接。仅接入实时读取，不提供改参数、校准或 MOS 开关。", rows))
+                    var row = SettingsRow.action(family.title) { [unowned self] in
+                        // 从云端切回 BLE 协议：先退出换电模式，再选协议
+                        if self.bmsSourceMode == .hellobike {
+                            self.bmsSourceMode = .onboard
+                            BMSSourceMode.saved = .onboard
+                            self.bmsSourceMenu.selectedSegmentIndex = BMSSourceMode.menuIndex(for: .onboard)
+                            self.hbSource.stop()
+                        }
+                        self.bmsClient.setFamily(family)
+                        self.updateSourcePolling()
+                        self.refreshBMS(forceSettingsUI: true)
+                        self.reloadVisibleSettings()
+                    }
+                    row.checked = { [unowned self] in
+                        !cloudMode && self.bmsClient.selectedFamily == family
+                    }
+                    row.subtitle = { family.supportDescription }
+                    row.isEnabled = { !cloudMode }
+                    return row
                 }
-            } else {
-                for category in BMSFamily.Category.allCases {
-                    sections.append(SettingsSection(category.title, category.families.map {
-                        .info($0.title, $0.supportDescription)
-                    }))
-                }
+                sections.append(SettingsSection(category.title,
+                    footer: category == .swap ? CWL("换电模式与保护板/电量计互斥：选中后 BLE 扫描会自动停止。") : CWL("更改后按所选协议重新连接。仅接入实时读取，不提供改参数、校准或 MOS 开关。"),
+                    rows))
             }
             return sections
         }
