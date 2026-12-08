@@ -76,6 +76,33 @@ enum TailingDiscovery {
         return nil
     }
 
+    /// 先用 Bonjour 找仪表（比逐个扫 /24 快），失败再走网段扫描。
+    /// Bonjour 的解析回调依赖 runloop，所以只允许在后台线程调用。
+    static func bonjourAddress(localIP: String, timeout: TimeInterval = 3.5) -> String? {
+        guard !Thread.isMainThread else { return nil }
+        let discovery = ZeehoDiscovery()
+        var address: String?
+        var finished = false
+        discovery.start(timeout: timeout, completion: { dashes in
+            address = preferredAddress(from: dashes, localIP: localIP)
+            finished = true
+        })
+        let deadline = Date().addingTimeInterval(timeout + 0.5)
+        while !finished && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        discovery.stop()
+        return address
+    }
+
+    static func preferredAddress(from dashes: [ZeehoDiscoveredDash], localIP: String) -> String? {
+        guard !dashes.isEmpty else { return nil }
+        if let same = dashes.first(where: { isOnSameSubnet(localIP: localIP, peerIP: $0.host) }) {
+            return same.host
+        }
+        return dashes.first?.host
+    }
+
     static func isOnSameSubnet(localIP: String, peerIP: String) -> Bool {
         guard let maskText = netmask(localIP: localIP), let mask = number(maskText), mask > 0,
               let local = number(localIP), let peer = number(peerIP) else { return false }

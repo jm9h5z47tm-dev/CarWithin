@@ -3511,6 +3511,43 @@ extension ReceiverViewController {
         return controller
     }
 
+    /// 用 Bonjour 扫描同一网段的极核仪表；比起逐 IP 扫描更快，也不容易误判。
+    private func scanZeehoDashes() {
+        zeehoStatus.text = CWL("正在通过 Bonjour 扫描仪表…")
+        zeehoStatus.setNeedsLayout()
+        ZeehoDiscovery.shared.start(timeout: 4) { [weak self] dashes in
+            guard let self else { return }
+            guard !dashes.isEmpty else {
+                self.zeehoStatus.text = CWL("未发现仪表（确认已连接仪表 Wi-Fi）")
+                return
+            }
+            if dashes.count == 1, let only = dashes.first {
+                self.applyDiscoveredDash(only)
+                return
+            }
+            let sheet = UIAlertController(title: CWL("发现多台仪表"), message: nil, preferredStyle: .actionSheet)
+            for dash in dashes {
+                sheet.addAction(UIAlertAction(title: "\(dash.serviceName)  \(dash.summary)", style: .default) { _ in
+                    self.applyDiscoveredDash(dash)
+                })
+            }
+            sheet.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = self.view
+                popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
+            }
+            self.present(sheet, animated: true)
+        }
+    }
+
+    private func applyDiscoveredDash(_ dash: ZeehoDiscoveredDash) {
+        activeZeehoAddressField.text = dash.host
+        zeeho62AutomaticSwitch.setOn(false, animated: true)
+        zeehoSEPlusAutomaticSwitch.setOn(false, animated: true)
+        zeehoStatus.text = CWL("已选择仪表 ") + dash.host
+        zeehoStatus.setNeedsLayout()
+    }
+
     private func alert(_ title: String, _ message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CWL("好"), style: .default))
@@ -4371,6 +4408,12 @@ extension ReceiverViewController {
                 rows.append(.control("视频发送方式", icon: ("film", .systemIndigo), zeehoSEPlusVideoModeControl))
                 rows.append(.info("当前发送方式", selectedZeehoVideoMode.title))
                 rows.append(.info(CWL("使用说明"), "全宽适合本机 1600×770 仪表。直传兼容性待实测，黑屏时改回兼容转码。25 FPS 或启用 BMS 卡片时自动使用转码。锁屏时暂停手机预览，后台保持需开启。"))
+            }
+            rows.append(.action(CWL("扫描仪表（Bonjour）"), icon: ("dot.radiowaves.left.and.right", .systemBlue)) { [unowned self] in
+                self.scanZeehoDashes()
+            })
+            if let caps = UserDefaults.standard.string(forKey: ZeehoCapabilities.defaultsKey), !caps.isEmpty {
+                rows.append(.info(CWL("上次仪表能力"), caps))
             }
             if usesAutomaticZeehoAddress {
                 rows.append(.info("仪表 IP", "连接时自动匹配，结果见日志"))

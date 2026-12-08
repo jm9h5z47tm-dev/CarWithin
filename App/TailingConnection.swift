@@ -72,8 +72,16 @@ final class TailingConnection: @unchecked Sendable {
         var discoveredSocket: TailingSocket?
         if targetIP.isEmpty && isZeeho {
             log("极核正在自动查找仪表 IP，本机 Wi-Fi 地址 \(localIP)")
-            let discovered = try TailingDiscovery.connect(localIP: localIP, port: ports.announcement,
-                track: { [self] in try tracked($0) }, check: { [self] in try checkHealth() })
+            if let bonjour = TailingDiscovery.bonjourAddress(localIP: localIP) {
+                log("极核 Bonjour 发现仪表 \(bonjour)")
+                let socket = try tracked(TailingSocket.create())
+                try socket.connect(localIP: localIP, remoteIP: bonjour, port: ports.announcement, timeout: 1.5)
+                targetIP = bonjour
+                discoveredSocket = socket
+            }
+            let discovered = try discoveredSocket.map { (address: targetIP, socket: $0) }
+                ?? TailingDiscovery.connect(localIP: localIP, port: ports.announcement,
+                    track: { [self] in try tracked($0) }, check: { [self] in try checkHealth() })
             targetIP = discovered.address
             discoveredSocket = discovered.socket
             log("极核发现仪表候选地址 \(targetIP)，正在验证 PXC 投屏请求")
@@ -305,6 +313,9 @@ final class TailingConnection: @unchecked Sendable {
                       let huid = object["HUID"] as? String, !huid.isEmpty else {
                     throw TailingError.protocolFailure(CWL("仪表设备资料不完整"))
                 }
+                if isZeeho {
+                    recordCapabilities(object)
+                }
                 if isZeeho && name == "TL-DASH-V2" {
                     throw TailingError.protocolFailure(CWL("目标报告台铃 TL-DASH-V2，请检查仪表配置"))
                 }
@@ -369,6 +380,15 @@ final class TailingConnection: @unchecked Sendable {
                 startHeartbeat(socket)
             }
         }
+    }
+
+    /// 仪表在 0x10010 里可能带回 supportFunction 位图；记下来供设置页展示，也方便排查。
+    private func recordCapabilities(_ object: [String: Any]) {
+        guard let raw = object["supportFunction"] as? NSNumber else { return }
+        let bits = raw.uint32Value
+        let summary = ZeehoCapabilities.summary(bits: bits)
+        UserDefaults.standard.set(summary, forKey: ZeehoCapabilities.defaultsKey)
+        log("极核仪表能力：supportFunction=0x" + String(bits, radix: 16) + "（" + summary + "）")
     }
 
     private func replyControl(_ socket: TailingSocket, _ request: TailingProtocol.Control, payload: Data) throws {
